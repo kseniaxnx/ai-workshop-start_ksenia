@@ -9,4 +9,5 @@ build-tools-bump-gradle-api — Bumps the Gradle API…
   https://github.com/JetBrains/kotlin/blob/<commit>/…
 ```
 - Sorted by **name**; the description's *first sentence*
-- `also in <paths>` for copies; warnings go to *stderr*
+- One entry per skill; for identical copies, link the lexically first path and print `also in <paths>` for the remaining paths in lexical order
+- Warnings go to *stderr*

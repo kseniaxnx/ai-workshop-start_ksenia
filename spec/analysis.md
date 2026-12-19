@@ -2,11 +2,14 @@
 ## Input
 A **GitHub repository** URL, or a local directory
 ## Output
-Every `SKILL.md`: **name**, **description**, **link**
+Every agent skill: **name**, **description**, **link**
 ## Architecture
 Core: fetch → find → parse. CLI: a *thin client*.
 Skill: id = `repo:path`, name, description, commit
 ## Details
+- Discover only `SKILL.md` files directly inside a skill directory under the repository-root `.agents/skills`, `.claude/skills`, or `.github/skills` roots
+- Ignore `SKILL.md` files everywhere else, including `agent/skills`, product resources, and test fixtures
+- Files with the same resolved name and identical content after normalizing line endings and terminal newlines are copies of one skill; files that differ remain separate skills
 - **GitHub API**, no clone; *under 5 s* for intellij-community
 - The name: front matter, else the directory
 - The link pins the *scanned commit*
