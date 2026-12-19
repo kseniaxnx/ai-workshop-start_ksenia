@@ -1,11 +1,10 @@
 // The decisions in spec/analysis.md and spec/cli.md, checked on what the real command prints for
-// ./fixture and for a small GitHub repository answered in tests/helpers.ts. The edge cases of
-// where skills live are yours to add.
+// ./fixture and for a small GitHub repository answered in tests/helpers.ts.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { openGitHub } from '../src/core/github.ts';
@@ -38,22 +37,58 @@ test('scan prints the repository, then each skill with its first sentence and pi
   );
 });
 
-test('./fixture: every skill, sorted by name, linked to its file, with a warning for the malformed one', () => {
+test('./fixture: only agent skills, identical copies grouped, sorted by name, malformed one warned', () => {
   const root = pathToFileURL(FIXTURE).href;
   assert.equal(fixture.code, 0);
   assert.equal(
     fixture.stdout,
     [
-      'fixture · 3 skills',
+      'fixture · 4 skills',
+      'code-style — Alternative style guidance for the test fixture.',
+      `  ${root}/.agents/skills/code-style/SKILL.md`,
       "code-style — Follow the project's code style.",
       `  ${root}/.github/skills/code-style/SKILL.md`,
       'commits — Write commit messages the way this repository does.',
-      `  ${root}/.claude/skills/commits/SKILL.md`,
+      `  ${root}/.agents/skills/commits/SKILL.md`,
+      `  also in .claude/skills/commits/SKILL.md`,
       'release-checklist',
       `  ${root}/.agents/skills/release-checklist/SKILL.md`,
     ].join('\n'),
   );
   assert.match(fixture.stderr, /^warning: \.agents\/skills\/release-checklist\/SKILL\.md: malformed front matter: /);
+});
+
+test('normalized copies, path ordering, front matter names, and skill directory depth', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'skill-atlas-edge-cases-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const put = (relative: string, content: string) => {
+    const file = join(root, relative);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, content);
+  };
+  const shared = '---\nname: normalized-copy\ndescription: Equivalent copies are grouped.\n---\n# Shared skill\n';
+  put('.agents/skills/normalized-copy/SKILL.md', shared.replace(/\n/g, '\r\n'));
+  put('.claude/skills/normalized-copy/SKILL.md', shared);
+  put('.github/skills/normalized-copy/SKILL.md', `${shared}\n\n`);
+  put('.agents/skills/folder-name/SKILL.md', '---\nname: metadata-name\ndescription: Metadata overrides the folder.\n---\n');
+  put('.agents/skills/SKILL.md', '---\nname: root-file\n---\n');
+  put('.agents/skills/parent/child/SKILL.md', '---\nname: nested-file\n---\n');
+
+  const result = await atlas(['scan', root]);
+  const url = pathToFileURL(root).href;
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(result.stderr, '');
+  assert.equal(
+    result.stdout,
+    [
+      `${basename(root)} · 2 skills`,
+      'metadata-name — Metadata overrides the folder.',
+      `  ${url}/.agents/skills/folder-name/SKILL.md`,
+      'normalized-copy — Equivalent copies are grouped.',
+      `  ${url}/.agents/skills/normalized-copy/SKILL.md`,
+      '  also in .claude/skills/normalized-copy/SKILL.md, .github/skills/normalized-copy/SKILL.md',
+    ].join('\n'),
+  );
 });
 
 test('the CLI prints the result at once and stores nothing', (t) => {

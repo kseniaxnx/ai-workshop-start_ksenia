@@ -2,15 +2,18 @@
 export type SkillFile = { path: string; name: string; copies: string[] };
 
 /** Where agents keep a repository's own skills. */
-export const SKILL_ROOTS = ['.agents/skills', '.claude/skills', '.github/skills', 'agent/skills'];
+export const SKILL_ROOTS = ['.agents/skills', '.claude/skills', '.github/skills'];
 
 /**
- * Every file named exactly SKILL.md, named after its directory (a SKILL.md at the
- * root after the repository). Each copy is a skill of its own, and nothing is ignored.
+ * Skill files directly inside a supported repository-root agent skill directory,
+ * named after their containing directory.
  */
 export function findSkills(paths: string[], repositoryName: string): SkillFile[] {
   return paths
-    .filter((path) => path.split('/').at(-1) === 'SKILL.md')
+    .filter((path) => SKILL_ROOTS.some((root) => {
+      const relative = path.startsWith(`${root}/`) ? path.slice(root.length + 1) : '';
+      return relative.split('/').length === 2 && relative.endsWith('/SKILL.md');
+    }))
     .sort()
     .map((path) => ({ path, name: path.split('/').at(-2) ?? repositoryName, copies: [] }));
 }
