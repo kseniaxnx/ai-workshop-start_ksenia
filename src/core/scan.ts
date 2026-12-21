@@ -13,7 +13,13 @@ export type Source = {
   read(path: string): Promise<Uint8Array | undefined>;
 };
 
-export type ScanResult = { repository: Repository; skills: Skill[]; warnings: string[] };
+export type ScanResult = {
+  repository: Repository;
+  skills: Skill[];
+  warnings: string[];
+  /** The original Markdown for each unique skill, keyed by skill id. */
+  documents: Record<string, string>;
+};
 
 /** fetch → find → parse. Nothing is stored: the result is all there is. */
 export async function scan(source: Source): Promise<ScanResult> {
@@ -33,6 +39,7 @@ export async function scan(source: Source): Promise<ScanResult> {
     repository: source.repository,
     skills: sortSkills(unique.map(({ skill }) => skill)),
     warnings: [...source.warnings, ...results.flatMap((result) => (result.warning ? [result.warning] : []))],
+    documents: Object.fromEntries(unique.map(({ skill, content }) => [skill.id, content])),
   };
 }
 
