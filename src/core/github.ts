@@ -7,20 +7,25 @@ export type Fetch = (url: string, init?: { headers?: Record<string, string> }) =
 
 export type GitHubOptions = {
   fetch: Fetch;
-  /** With a token, skills are found through code search; without it, through the tree. */
+  /** With a token, default-branch skills are found through code search; otherwise through the tree. */
   token?: string;
 };
 
 const API = 'https://api.github.com';
 const RAW = 'https://raw.githubusercontent.com';
 
-/** `https://github.com/owner/repo`, with or without the scheme, a trailing slash or `.git`. */
-export function parseGitHubUrl(input: string): { owner: string; repo: string } | undefined {
-  const match = /^(?:https?:\/\/)?(?:www\.)?github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(input.trim());
-  return match ? { owner: match[1], repo: match[2] } : undefined;
+/** A repository URL, optionally with a single-segment ref in `/tree/<ref>`. */
+export function parseGitHubUrl(input: string): { owner: string; repo: string; ref?: string } | undefined {
+  const match = /^(?:https?:\/\/)?(?:www\.)?github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:\/tree\/([^/?#]+))?\/?$/i.exec(input.trim());
+  if (!match) return undefined;
+  try {
+    return { owner: match[1], repo: match[2], ...(match[3] ? { ref: decodeURIComponent(match[3]) } : {}) };
+  } catch {
+    return undefined;
+  }
 }
 
-/** Resolves the default branch to a commit and lists the files that may be skills. */
+/** Resolves the selected ref to a commit and lists the files that may be skills. */
 export async function openGitHub(input: string, options: GitHubOptions): Promise<Source> {
   const name = parseGitHubUrl(input);
   if (!name) throw new AtlasError(`Not a GitHub repository URL: ${input}`);
@@ -30,15 +35,20 @@ export async function openGitHub(input: string, options: GitHubOptions): Promise
     `Repository not found: https://github.com/${name.owner}/${name.repo}`,
   );
   const id = info.full_name;
-  const { sha } = await github.json<{ sha: string }>(`${API}/repos/${id}/commits/${encodePath(info.default_branch)}`);
+  const ref = name.ref ?? info.default_branch;
+  const commit = await github.json<{ sha: string; commit: { tree: { sha: string } } }>(
+    `${API}/repos/${id}/commits/${encodeURIComponent(ref)}`,
+  );
   const warnings: string[] = [];
-  const paths = options.token ? await searchPaths(github, id) : await treePaths(github, id, sha, warnings);
+  const paths = options.token && !name.ref
+    ? await searchPaths(github, id)
+    : await treePaths(github, id, commit.commit.tree.sha, warnings);
   const [organization, repo] = id.split('/');
   return {
-    repository: { id, organization, name: repo, url: `https://github.com/${id}`, commit: sha },
+    repository: { id, organization, name: repo, url: `https://github.com/${id}`, commit: commit.sha },
     paths,
     warnings,
-    read: (path) => github.raw(`${RAW}/${id}/${sha}/${encodePath(path)}`),
+    read: (path) => github.raw(`${RAW}/${id}/${commit.sha}/${encodePath(path)}`),
   };
 }
 

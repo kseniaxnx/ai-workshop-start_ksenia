@@ -7,13 +7,60 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
-import { openGitHub } from '../src/core/github.ts';
+import { run } from '../src/commands.ts';
+import { openGitHub, parseGitHubUrl } from '../src/core/github.ts';
 import { parseSkill } from '../src/core/parse.ts';
 import { replay } from '../src/core/replay.ts';
 import { atlas, CLI, EXAMPLE_COMMIT, FIXTURE } from './helpers.ts';
 
 const fixture = await atlas(['scan', FIXTURE]);
 const example = await atlas(['scan', 'github.com/JetBrains/example']);
+
+test('a GitHub tree URL identifies the repository and requested ref', () => {
+  assert.deepEqual(
+    parseGitHubUrl('https://github.com/JetBrains/MPS/tree/cc7aeff5da53509d3f3f0dadadcbcdf455f04e16'),
+    { owner: 'JetBrains', repo: 'MPS', ref: 'cc7aeff5da53509d3f3f0dadadcbcdf455f04e16' },
+  );
+});
+
+test('scan command uses the ref in a GitHub tree URL, even with a token', async () => {
+  const ref = 'cc7aeff5da53509d3f3f0dadadcbcdf455f04e16';
+  const treeSha = 'tree-at-requested-ref';
+  const link = `https://github.com/JetBrains/MPS/tree/${ref}`;
+  const fetch = replay({
+    'https://api.github.com/repos/JetBrains/MPS': {
+      status: 200,
+      body: { full_name: 'JetBrains/MPS', default_branch: 'main' },
+    },
+    [`https://api.github.com/repos/JetBrains/MPS/commits/${ref}`]: {
+      status: 200,
+      body: { sha: ref, commit: { tree: { sha: treeSha } } },
+    },
+    [`https://api.github.com/repos/JetBrains/MPS/git/trees/${treeSha}?recursive=1`]: {
+      status: 200,
+      body: { truncated: false, tree: [{ path: '.agents/skills/example/SKILL.md', mode: '100644', type: 'blob', sha: 'file-sha' }] },
+    },
+    [`https://raw.githubusercontent.com/JetBrains/MPS/${ref}/.agents/skills/example/SKILL.md`]: {
+      status: 200,
+      body: '---\nname: example\ndescription: A skill at the requested revision.\n---\n',
+    },
+  });
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  const code = await run(['scan', link], {
+    open: (input) => openGitHub(input, { fetch, token: 'test-token' }),
+    print: (text) => stdout.push(text),
+    error: (text) => stderr.push(text),
+  });
+
+  assert.equal(code, 0, stderr.join('\n'));
+  assert.deepEqual(stdout, [
+    'JetBrains/MPS · 1 skill',
+    'example — A skill at the requested revision.',
+    `  https://github.com/JetBrains/MPS/blob/${ref}/.agents/skills/example/SKILL.md`,
+  ]);
+  assert.deepEqual(stderr, []);
+});
 
 test('malformed front matter → the directory name, no description and a warning', () => {
   const parsed = parseSkill(readFileSync(join(FIXTURE, '.agents/skills/release-checklist/SKILL.md'), 'utf8'));
